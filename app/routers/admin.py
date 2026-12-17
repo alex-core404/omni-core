@@ -8,12 +8,12 @@ import redis.asyncio as aioredis
 
 router = APIRouter()
 
-ADMIN_KEY = os.getenv("ADMIN_KEY", "omni_admin_2026")
+ADMIN_KEY = os.getenv("ADMIN_KEY")
 redis_client = aioredis.from_url("redis://localhost:6379")
 
 @router.get("/admin/stats")
 async def get_stats(key: str, db: Session = Depends(get_db)):
-    if key != ADMIN_KEY:
+    if not ADMIN_KEY or key != ADMIN_KEY:
         raise HTTPException(status_code=403, detail="Access denied")
 
     users = db.query(User).all()
@@ -38,7 +38,7 @@ async def get_stats(key: str, db: Session = Depends(get_db)):
 
 @router.delete("/admin/user/{user_email}")
 async def delete_user(user_email: str, key: str, db: Session = Depends(get_db)):
-    if key != ADMIN_KEY:
+    if not ADMIN_KEY or key != ADMIN_KEY:
         raise HTTPException(status_code=403, detail="Access denied")
 
     user = db.query(User).filter(User.email == user_email).first()
@@ -56,7 +56,7 @@ async def delete_user(user_email: str, key: str, db: Session = Depends(get_db)):
 
 @router.delete("/admin/messages/{user_email}")
 async def clear_user_messages(user_email: str, key: str, db: Session = Depends(get_db)):
-    if key != ADMIN_KEY:
+    if not ADMIN_KEY or key != ADMIN_KEY:
         raise HTTPException(status_code=403, detail="Access denied")
 
     deleted = db.query(Message).filter(

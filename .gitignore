@@ -205,3 +205,22 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Local data, credentials, generated samples and release artifacts
+.DS_Store
+.env.*
+!.env.example
+*.pem
+*.pass
+*.key
+*.sqlite3*
+*.dump
+*.gpg
+*.bundle
+/uploads/
+/backups/
+/design/
+/omni-*.tar.gz
+/omni-*.html
+
+/.omni-host

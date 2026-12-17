@@ -18,18 +18,35 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "push_subscriptions",
-        sa.Column("id", sa.Integer(), nullable=False),
-        sa.Column("user_email", sa.String(), nullable=True),
-        sa.Column("endpoint", sa.Text(), nullable=True),
-        sa.Column("p256dh", sa.Text(), nullable=True),
-        sa.Column("auth", sa.Text(), nullable=True),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("endpoint"),
-    )
-    op.create_index(op.f("ix_push_subscriptions_id"), "push_subscriptions", ["id"], unique=False)
-    op.create_index(op.f("ix_push_subscriptions_user_email"), "push_subscriptions", ["user_email"], unique=False)
+    inspector = sa.inspect(op.get_bind())
+    table = "push_subscriptions"
+    if inspector.has_table(table):
+        # Preserve subscriptions created when push was deployed separately.
+        columns = {column["name"] for column in inspector.get_columns(table)}
+        if not {"id", "user_email", "endpoint", "p256dh", "auth"}.issubset(columns):
+            raise RuntimeError("Existing push_subscriptions table has an unexpected schema.")
+        endpoints = inspector.get_unique_constraints(table)
+        if not any(constraint["column_names"] == ["endpoint"] for constraint in endpoints):
+            indexes = inspector.get_indexes(table)
+            if not any(index["unique"] and index["column_names"] == ["endpoint"] for index in indexes):
+                with op.batch_alter_table(table) as batch:
+                    batch.create_unique_constraint("uq_push_subscriptions_endpoint", ["endpoint"])
+    else:
+        op.create_table(
+            table,
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("user_email", sa.String(), nullable=True),
+            sa.Column("endpoint", sa.Text(), nullable=True),
+            sa.Column("p256dh", sa.Text(), nullable=True),
+            sa.Column("auth", sa.Text(), nullable=True),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint("endpoint"),
+        )
+    indexes = {index["name"] for index in inspector.get_indexes(table)}
+    for column in ("id", "user_email"):
+        name = f"ix_push_subscriptions_{column}"
+        if name not in indexes:
+            op.create_index(op.f(name), table, [column], unique=False)
 
 
 def downgrade() -> None:

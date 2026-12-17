@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user import User
@@ -6,7 +6,7 @@ from app.models.contact import Contact
 from app.schemas.user import UserCreate, UserResponse
 from passlib.context import CryptContext
 from jose import JWTError, jwt 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import os
 
@@ -26,7 +26,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -60,29 +60,36 @@ async def login(user: UserCreate, db: Session = Depends(get_db)):
     if not db_user or not verify_password(user.password, db_user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = create_access_token({"sub": db_user.email})
-    return {"access_token": token, "token_type": "bearer", "username": db_user.username}
+    return {"access_token": token, "token_type": "bearer", "email": db_user.email, "username": db_user.username}
 
 security = HTTPBearer()
 
-def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    token = credentials.credentials
+def get_session_claims(credentials: HTTPAuthorizationCredentials = Depends(security)):
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        email = payload.get("sub")
-        if not email:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        return email
-    except JWTError:
+        claims = jwt.decode(
+            credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM],
+            options={"require_sub": True, "require_exp": True},
+        )
+    except JWTError as error:
+        raise HTTPException(status_code=401, detail="Invalid token") from error
+    if not claims["sub"]:
         raise HTTPException(status_code=401, detail="Invalid token")
+    return claims
+
+
+def get_current_user(claims: dict = Depends(get_session_claims)):
+    return claims["sub"]
 
 @router.post("/set-username")
 async def set_username(username: str, current_user: str = Depends(get_current_user), db: Session = Depends(get_db)):
     if len(username) <4 or len(username) > 20:
         raise HTTPException(status_code=400, detail="Логин от 4 до 20 символов")
     existing = db.query(User).filter(User.username == username).first()
-    if existing:
+    if existing and existing.email != current_user:
         raise HTTPException(status_code=400, detail="Логин уже занят")
     user = db.query(User).filter(User.email == current_user).first()
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
     user.username = username
     db.commit()
     return {"status": "ok", "username": username}
@@ -97,6 +104,8 @@ async def get_user_by_username(username: str, current_user = Depends(get_current
 @router.get("/me")
 async def get_me(current_user: str = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == current_user).first()
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
     return {"email": user.email, "username": user.username}    
      
 

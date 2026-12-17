@@ -23,7 +23,7 @@ self.addEventListener("push", (event) => {
         } catch (e) {}
         await self.registration.showNotification(title, {
             body: body,
-            icon: "/static/icon-192.png"
+            icon: "/static/icon-192.png?v=loop"
         });
     })());
 });

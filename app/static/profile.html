@@ -8,16 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="Omni">
     <link rel="manifest" href="/static/manifest.webmanifest">
-    <link rel="apple-touch-icon" href="/static/icon-180.png">
-    <script>
-        if ("serviceWorker" in navigator) {
-            navigator.serviceWorker.getRegistrations().then((regs) => {
-                regs.forEach((reg) => {
-                    if (!reg.scope.includes("/static/push/")) reg.unregister();
-                });
-            });
-        }
-    </script>
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png?v=loop">
     <title>Omni — Профиль</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -85,120 +76,176 @@
                 padding: 24px 20px;
             }
         }
+
+        html,body {background:#141519;color:#e8e9ed;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+        .login-card h1.brand,.card .brand { display:flex;align-items:center;justify-content:center;gap:12px;letter-spacing:4px;font-size:23px;font-weight:650;margin-bottom:26px }
+        .brand svg {width:34px}
+        .login-card input,.card input,.add-contact input {background:#23252c;color:#eef0f4;border:1px solid #373942;border-radius:13px;padding:13px}
+        .login-card input:focus,.card input:focus {border-color:#a7cdbe;outline:none}
+        .login-card button,.card button,.add-contact button {border-radius:13px;font-weight:550;background:#a7cdbe;color:#14251e}
+        .login-card button.secondary,.card .btn-back,.card .btn-note {background:#202228;color:#eceef1;border:1px solid #35373e}
+        .card .msg {color:#b4d8c7}
+        .card .email {color:#b4b6c1;overflow-wrap:anywhere}
+        .card {max-width:420px;margin:auto}
+        #login-screen {overflow:auto}
+        .login-card {margin:auto}
     </style>
 </head>
 <body>
     <div class="card">
+        <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 32" fill="none" stroke="#e0e3e8" stroke-width="4.3" stroke-linecap="round"><path d="M17 5C8 3 2 14 4 21c1.5 6 8 7 11 1L21 10c3-6 9.5-5 11 1 2 7-4 18-13 16"/></svg>OMNI</div>
         <h2>Профиль</h2>
         <div class="email" id="my-email"></div>
-        <input id="username" placeholder="Введите логин (4-20 символов)" />
+        <label for="username" style="display:block;margin:12px 0;color:#bdc3cf;font-size:14px">Имя пользователя · 4–20 символов<br>По нему тебя смогут найти друзья</label>
+        <input id="username" aria-label="Имя пользователя" placeholder="Имя пользователя" />
         <button class="btn-save" onclick="saveUsername()">Сохранить</button>
-        <button id="push-btn" class="btn-note" onclick="enablePush()">Уведомления</button>
-        <div class="msg" id="msg">Логин сохранён!</div>
+        <button id="push-btn" class="btn-note" onclick="togglePush()">Включить уведомления</button>
+        <div class="msg" id="msg">Имя пользователя сохранено!</div>
         <div class="err" id="err"></div>
-        <button class="btn-back" onclick="goBack()">← Вернуться в чат</button>
+        <button class="btn-back" onclick="goBack()">← Вернуться к диалогам</button>
+        <button class="btn-back" onclick="leaveProfile()">Выйти</button>
     </div>
 
     <script>
-        const API = window.location.origin;
-        const email = localStorage.getItem("email");
-        const token = localStorage.getItem("token");
+        let storage;
+        let token;
+        try {
+            storage = window.localStorage;
+            token = storage.getItem("token");
+        } catch (error) {}
+        const field = document.getElementById("username");
+        const success = document.getElementById("msg");
+        const warning = document.getElementById("err");
+        const pushButton = document.getElementById("push-btn");
+        let subscription = null;
 
-        if (!token) window.location.href = "/static/index.html";
+        function feedback(message, ok = false) {
+            success.style.display = ok ? "block" : "none";
+            warning.style.display = !ok ? "block" : "none";
+            (ok ? success : warning).textContent = message;
+        }
 
-        document.getElementById("my-email").innerText = email;
+        function leaveProfile(expired = false) {
+            try {
+                if (!expired) {
+                    const prefix = "omni:outbox:" + encodeURIComponent(storage.getItem("email")) + ":";
+                    Object.keys(storage).filter(key => key.startsWith(prefix)).forEach(key => storage.removeItem(key));
+                }
+                ["token","email","username"].forEach(key => storage.removeItem(key));
+            } catch (error) {}
+            token = null;
+            location.replace(expired ? "/static/app.html?expired=1" : "/static/app.html?login=1");
+        }
+
+        async function profileRequest(url, options = {}) {
+            const response = await fetch(url, {
+                ...options,
+                headers: {...options.headers, Authorization: `Bearer ${token}`}
+            });
+            if (response.status === 401) leaveProfile(true);
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Сервер не ответил");
+            return result;
+        }
 
         async function saveUsername() {
-            const username = document.getElementById("username").value.trim();
-            const msg = document.getElementById("msg");
-            const err = document.getElementById("err");
-            msg.style.display = "none";
-            err.style.display = "none";
-
-            const res = await fetch(`${API}/auth/set-username?username=${username}`, {
-                method: "POST",
-                headers: {"Authorization": `Bearer ${token}`}
-            });
-            if (res.ok) {
-                msg.style.display = "block";
-                localStorage.setItem("username", username);
-            } else {
-                const data = await res.json();
-                err.innerText = data.detail;
-                err.style.display = "block";
+            const username = field.value.trim();
+            if (username.length < 4 || username.length > 20) {
+                feedback("Имя пользователя должно содержать от 4 до 20 символов");
+                return;
+            }
+            try {
+                const response = await profileRequest(`/auth/set-username?username=${encodeURIComponent(username)}`, {method:"POST"});
+                try { storage.setItem("username", response.username); } catch (error) {}
+                feedback("Имя пользователя сохранено", true);
+            } catch (error) {
+                feedback(error.message === "Логин уже занят" ? "Это имя уже занято. Выбери другое." : error.message);
             }
         }
 
         function goBack() {
-            window.location.href = "/static/app.html";
+            location.href = "/static/app.html";
         }
 
         function urlBase64ToUint8Array(base64String) {
             const padding = "=".repeat((4 - base64String.length % 4) % 4);
-            const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-            const raw = atob(base64);
-            return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+            return Uint8Array.from(atob((base64String + padding).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
         }
 
-        async function enablePush() {
-            if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-                alert("Этот телефон не умеет уведомления");
+        function pushAvailable() {
+            return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+        }
+
+        function paintPushButton() {
+            pushButton.textContent = subscription ? "Выключить уведомления" : "Включить уведомления";
+            pushButton.disabled = false;
+        }
+
+        async function togglePush() {
+            if (!pushAvailable()) {
+                feedback("Уведомления недоступны в этом режиме браузера.");
                 return;
             }
-            let reg;
+            pushButton.disabled = true;
             try {
-                reg = await navigator.serviceWorker.register("/static/push/sw.js");
-            } catch (e) {
-                alert("Скрипт уведомлений не установился.");
+                if (subscription) {
+                    await profileRequest("/push/subscribe", {
+                        method:"DELETE", headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({endpoint:subscription.endpoint}),
+                    });
+                    const old = subscription;
+                    subscription = null;
+                    await old.unsubscribe();
+                    feedback("Уведомления выключены", true);
+                } else {
+                    if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {
+                        throw new Error("Разрешение на уведомления не дано");
+                    }
+                    const registration = await navigator.serviceWorker.register("/static/push/sw.js");
+                    let active = await registration.pushManager.getSubscription();
+                    if (!active) {
+                        const data = await profileRequest("/push/vapid-public");
+                        active = await registration.pushManager.subscribe({
+                            userVisibleOnly:true,
+                            applicationServerKey:urlBase64ToUint8Array(data.public_key),
+                        });
+                    }
+                    await profileRequest("/push/subscribe", {
+                        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(active),
+                    });
+                    subscription = active;
+                    feedback("Уведомления включены", true);
+                }
+            } catch (error) {
+                if (token) feedback(error.message);
+            } finally {
+                paintPushButton();
+            }
+        }
+
+        async function startProfile() {
+            if (!token) {
+                location.replace("/static/app.html");
                 return;
             }
-            let sub = await reg.pushManager.getSubscription();
-            if (!sub) {
-                const permission = await Notification.requestPermission();
-                if (permission !== "granted") {
-                    alert("Разрешение не дано");
-                    return;
-                }
-                const keyRes = await fetch(`${API}/push/vapid-public`, {
-                    headers: {"Authorization": `Bearer ${token}`}
-                });
-                const keyData = await keyRes.json();
-                if (!keyRes.ok) {
-                    alert(keyData.detail || "Сервер не отдал ключ");
-                    return;
-                }
-                sub = await reg.pushManager.subscribe({
-                    userVisibleOnly: true,
-                    applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
-                });
-            }
-            const res = await fetch(`${API}/push/subscribe`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
-                body: JSON.stringify(sub)
-            });
-            if (res.ok) {
-                document.getElementById("push-btn").style.display = "none";
-                alert("Адрес телефона сохранён. Баннер придёт, когда чат закрыт.");
-            } else {
-                alert("Сервер не сохранил адрес");
-            }
-        }
-
-        async function hidePushButtonIfEnabled() {
-            if (!("serviceWorker" in navigator) || Notification.permission !== "granted") return;
             try {
-                const reg = await navigator.serviceWorker.getRegistration("/static/push/sw.js");
-                if (!reg) return;
-                const sub = await reg.pushManager.getSubscription();
-                if (sub) document.getElementById("push-btn").style.display = "none";
-            } catch (e) {}
+                const account = await profileRequest("/auth/me");
+                document.getElementById("my-email").textContent = account.email;
+                field.value = account.username || "";
+                if (pushAvailable() && Notification.permission === "granted") {
+                    const registration = await navigator.serviceWorker.getRegistration("/static/push/sw.js");
+                    if (registration && registration.scope === location.origin + "/static/push/") {
+                        subscription = await registration.pushManager.getSubscription();
+                    }
+                }
+            } catch (error) {
+                if (token) feedback(error.message);
+            } finally {
+                paintPushButton();
+            }
         }
 
-        hidePushButtonIfEnabled();
+        startProfile();
     </script>
 </body>
 </html>

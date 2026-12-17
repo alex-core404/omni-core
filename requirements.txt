@@ -38,5 +38,11 @@ uvloop==0.22.1
 watchfiles==1.1.1
 websockets==16.0
 openai
+httpx==0.28.1
 tiktoken
 pywebpush
+pillow==13.0.0; python_version >= "3.11"
+pillow==12.3.0; python_version < "3.11"
+pillow-heif==1.9.0; python_version >= "3.11"
+
+-r requirements-files.txt

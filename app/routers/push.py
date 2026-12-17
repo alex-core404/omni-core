@@ -21,6 +21,10 @@ class PushSubscribe(BaseModel):
     endpoint: str
     keys: PushKeys
 
+
+class PushEndpoint(BaseModel):
+    endpoint: str
+
 @router.get("/push/vapid-public")
 async def vapid_public(current_user: str = Depends(get_current_user)):
     key = os.getenv("VAPID_PUBLIC_KEY")
@@ -42,6 +46,13 @@ async def subscribe(body: PushSubscribe, current_user: str = Depends(get_current
             p256dh=body.keys.p256dh,
             auth=body.keys.auth
         ))
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.delete("/push/subscribe")
+async def unsubscribe(body: PushEndpoint, current_user: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.query(PushSubscription).filter_by(endpoint=body.endpoint, user_email=current_user).delete()
     db.commit()
     return {"status": "ok"}
 
