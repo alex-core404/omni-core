@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Управление · Omni</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111416;color:#edf2f2;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1080px,93%);margin:32px auto 80px}header,.bar,.metrics,.row,.pair,footer{display:flex;align-items:center;gap:14px;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1px;margin:26px 0 4px}h2{font-size:19px}
+small,.muted,label{color:#a7b3b6;font-size:13px}a{color:#acdbcb;text-decoration:none}
+button,input,select{font:inherit;border:1px solid #394245;border-radius:12px;padding:11px 15px;background:#1f2528;color:inherit;min-width:0}
+button{cursor:pointer}button:hover,.row:hover{background:#293235}button:disabled{opacity:.55}
+:focus-visible{outline:2px solid #afdfce;outline-offset:2px}
+.primary,.primary:hover{color:#132723;background:#a6dac8;font-weight:650}
+.metrics{margin:24px 0;align-items:stretch}.metrics article,.panel,dialog{background:#1b2023;border:1px solid #30383c;border-radius:18px}
+.metrics article{padding:18px;flex:1}.metrics b{display:block;font-size:clamp(21px,3vw,30px);margin-top:5px;font-weight:550}
+.panel{padding:20px;margin-top:18px}.bar{margin-bottom:14px;flex-wrap:wrap}
+.row{width:100%;text-align:left;background:none;border:0;border-top:1px solid #30383c;border-radius:0;padding:16px 4px;display:grid;grid-template-columns: minmax(0,2fr) 1fr 1fr 1fr auto}
+.row span,dialog h2,.muted{overflow-wrap:anywhere}.row small{display:block}.row i{font-style:normal;color:#a6dac8;font-size:22px}
+#models .row{grid-template-columns:2fr 1fr 1fr}.muted{margin:6px 0}#status{color:#ffc99d}dialog{width:min(450px,96%);padding:24px;color:inherit;max-height:92dvh}dialog::backdrop{background:#0009}
+form{display:grid;gap:14px}label:not(.check){display:grid;gap:6px;flex:1;min-width:0}input,select{font-size:16px}
+.check{display:flex;align-items:center;gap:10px;font-size:15px;color:inherit}.check input{width:18px;height:18px;accent-color:#a6dac8}
+footer{margin-top:6px}#error{color:#ffb5a3}
+@media(max-width:680px){main{margin-top:14px}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metrics article,.panel{padding:13px}.row{grid-template-columns:repeat(3,1fr);gap:8px;font-size:14px}.row span:first-child{grid-column:1/-1}.row i{display:none}#models .row{grid-template-columns:1fr 1fr}#search{width:100%}dialog{padding:18px}}
+</style>
+<main>
+<header><a href="/static/profile.html">← Профиль</a><button id="refresh">Обновить</button></header>
+<h1>Управление Omni</h1>
+<p id="status" role="status">Проверяю доступ…</p>
+<section id="dashboard" hidden>
+<p id="period" class="muted"></p>
+<div class="metrics">
+<article><small>Пользователи</small><b id="count"></b></article>
+<article><small>Картинок сегодня</small><b id="pictures"></b></article>
+<article><small>Расходы сегодня</small><b id="today"></b></article>
+<article><small>С начала месяца</small><b id="month"></b></article>
+</div>
+<section class="panel">
+<div class="bar"><h2>Пользователи</h2><input id="search" type="search" aria-label="Найти пользователя" placeholder="Имя или почта"></div>
+<div id="accounts"></div>
+<p class="muted" id="pool"></p>
+</section>
+<section class="panel">
+<h2>Модели за месяц</h2>
+<p class="muted">Учитываются цены, полученные от RouterAI с момента подключения статистики. Внешний поиск оплачивается отдельно.</p>
+<div id="models"></div>
+</section>
+</section>
+</main>
+<dialog id="edit" aria-labelledby="name">
+<form id="settings">
+<div><h2 id="name"></h2><p class="muted" id="email"></p></div>
+<div class="pair">
+<label>Картинок в день<input id="images" type="number" min="0" max="10000"></label>
+<label>Файловых задач за 24 ч<input id="jobs" type="number" min="0" max="10000"></label>
+</div>
+<label>Бюджет на день, ₽<input id="rub" type="number" min="0" max="1000000" step="0.01" placeholder="Без ограничения"></label>
+<p class="muted">Пустое поле возвращает стандартный лимит. При достижении бюджета новые задания приостанавливаются. Текущие могут превысить его.</p>
+<label>Модель текстового чата<select id="light"><option value="0">Основная</option><option value="1">Модель для файлов</option></select></label>
+<label class="check"><input type="checkbox" id="chat">Чат с ИИ и @ai</label>
+<label class="check"><input type="checkbox" id="files">Загрузка и анализ файлов</label>
+<label class="check"><input type="checkbox" id="studio">Создание в Studio</label>
+<p id="error" role="alert"></p>
+<footer><button type="button" id="cancel">Отмена</button><button class="primary" id="save">Сохранить</button></footer>
+</form>
+</dialog>
+<script>
+const el=id=>document.getElementById(id);
+let data,selected;
+const money=x=>(x||0).toLocaleString('ru-RU',{maximumFractionDigits:4})+' ₽';
+async function api(path,body){
+ const token=localStorage.getItem('token');
+ if(!token) throw Error('Войдите в аккаунт владельца.');
+ const r=await fetch('/admin/'+path,{method:body?'PUT':'GET',cache:'no-store',
+  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(r.status===401||r.status===403) throw Error('Доступ только для владельца Omni.');
+ const result=await r.json();
+ if(!r.ok) throw Error(typeof result.detail==='string'?result.detail:'Проверьте значения и повторите.');
+ return result;
+}
+function cell(title,hint){
+ const s=document.createElement('span'), small=document.createElement('small');
+ small.textContent=hint;s.append(document.createTextNode(title),small);return s;
+}
+function accounts(){
+ const q=el('search').value.toLowerCase().trim(),box=el('accounts');
+ box.replaceChildren();
+ for(const user of data.users){
+  if(!(user.email+' '+(user.name||'')).toLowerCase().includes(q))continue;
+  const row=document.createElement(user.self?'div':'button'), limits=user.limits;
+  row.className='row';
+  const arrow=document.createElement('i');arrow.textContent=user.self?'':'›';
+  row.append(cell((user.name?'@'+user.name:user.email)+(user.self?' · вы':''),user.name?user.email:'Без имени'),
+   cell(user.images+' / '+(limits.images??user.default_images??'∞'),limits.studio===false?'Studio выкл.':'Картинки'),
+   cell(user.jobs+' / '+(limits.jobs??data.default_jobs),limits.files===false?'Файлы выкл.':'Задачи за 24 ч'),
+   cell(money(user.usage.today),limits.chat===false?'Чат ИИ выкл.':'Сегодня'),arrow);
+  if(!user.self)row.onclick=()=>openUser(user);
+  box.append(row);
+ }
+ if(!box.childElementCount)box.textContent='Никого не нашли';
+}
+async function load(){
+ el('refresh').disabled=true;
+ try{
+  data=await api('overview');
+  el('status').textContent='';
+  el('period').textContent=data.day.split('-').reverse().join('.')+' · Москва';
+  el('count').textContent=data.users.length;
+  el('pictures').textContent=data.users.reduce((a,u)=>a+u.images,0);
+  el('today').textContent=money(data.users.reduce((a,u)=>a+(u.usage.today||0),0));
+  el('month').textContent=money(data.models.reduce((a,m)=>a+m.rub,0));
+  el('pool').textContent='Общий лимит Studio — '+data.shared+' в день. Действует вместе с личным лимитом. Аккаунты с ∞ исключены.';
+  accounts();el('models').replaceChildren();
+  for(const m of data.models){
+   const row=document.createElement('div');row.className='row';
+   row.append(cell(m.model,'Модель'),cell(m.calls,'Запросы'),cell(money(m.rub),'Без цены — '+m.missing));
+   el('models').append(row);
+  }
+  if(!data.models.length)el('models').textContent='Пока нет данных о вызовах моделей';
+  el('dashboard').hidden=false;
+ }catch(e){el('dashboard').hidden=true;el('status').textContent=e.message}
+ finally{el('refresh').disabled=false}
+}
+function openUser(u){
+ selected=u;
+ el('name').textContent=u.name?'@'+u.name:u.email;
+ el('email').textContent=(u.name?u.email+' · ':'')+'За месяц '+money(u.usage.month);
+ for(const k of ['images','jobs','rub'])el(k).value=u.limits[k]??'';
+ el('images').disabled=u.default_images===null;
+ el('images').placeholder=u.default_images??'∞';
+ el('jobs').placeholder=data.default_jobs;
+ el('light').value=u.limits.light?'1':'0';
+ for(const k of ['chat','files','studio'])el(k).checked=u.limits[k]!==false;
+ el('error').textContent='';
+ el('edit').showModal();
+}
+el('settings').onsubmit=async e=>{
+ e.preventDefault();
+ const body={revision:selected.limits.revision,light:el('light').value==='1'};
+ for(const k of ['images','jobs','rub'])body[k]=el(k).value===''?null:Number(el(k).value);
+ for(const k of ['chat','files','studio'])body[k]=el(k).checked;
+ el('save').disabled=true;
+ try{
+  await api('accounts/'+selected.id,body);
+  el('edit').close();await load();
+  if(!el('dashboard').hidden)el('status').textContent='Изменения сохранены';
+ }catch(e){el('error').textContent=e.message}
+ finally{el('save').disabled=false}
+};
+el('cancel').onclick=()=>el('edit').close();
+el('refresh').onclick=load;
+el('search').oninput=accounts;
+load();
+</script>
+</html>

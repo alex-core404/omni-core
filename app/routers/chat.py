@@ -5,6 +5,7 @@ from app.ai_photos import AI_PHOTO_PREFIXES, pack_photo_message, read_ai_photos
 from app.chat_photos import chat_photo_album, attachment_urls, chat_photo_path
 from app.crypto import encrypt_message
 from app import ai_runtime as runtime
+from app import controls
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -153,6 +154,7 @@ def ai_turn():
 
 def log_usage(response, mode, model, effort, started_at):
     usage = response.usage
+    controls.record(response.model or model, getattr(usage, "cost", None))
     details = getattr(usage, "completion_tokens_details", None)
     prompt = getattr(usage, "prompt_tokens_details", None)
     cached = getattr(prompt, "cached_tokens", None)
@@ -546,6 +548,8 @@ async def store_chat_message(db: Session, user_email: str, message_data: dict, t
         raise HTTPException(422, "Контакт не найден")
 
     is_personal_ai = recipient == AI_EMAIL
+    if is_personal_ai or AI_COMMAND.match(text):
+        controls.allowed(controls.owner(user_email), "chat")
     # Older cached clients may still send the one-shot search flag.
     force_search = is_personal_ai and message_data.get("web_search") is True
     album = chat_photo_album(text)
@@ -658,7 +662,9 @@ async def deliver_chat_message(stored_id, text, quote, photos, album, force_sear
                     db, user_email, recipient, stored_id, participant_names, limit=get_context_count(text) - 1
                 )
             db.rollback()  # Release the connection while waiting for the model.
-            model = (os.getenv("AI_FILE_MODEL") or "anthropic/claude-haiku-5.5") if photos and is_personal_ai else AI_MODEL
+            photo_model = os.getenv("AI_FILE_MODEL") or "anthropic/claude-haiku-5.5"
+            prefer_light = controls.policy(controls.owner(user_email)).get("light")
+            model = photo_model if (photos and is_personal_ai) or prefer_light else AI_MODEL
             reasoning_effort = AI_REASONING_EFFORT if is_personal_ai else AI_SHARED_EFFORT
             web_results = None
             search_notice = None
@@ -674,17 +680,18 @@ async def deliver_chat_message(stored_id, text, quote, photos, album, force_sear
                     "request_id": stored_id, "text": partial})
 
             try:
-                if not photos and not greeting:
-                    web_results, search_notice = await auto_search(
-                        question, messages_for_ai, quote, model, user_email, recipient, force_search
+                with controls.billing(user_email):
+                    if not photos and not greeting:
+                        web_results, search_notice = await auto_search(
+                            question, messages_for_ai, quote, model, user_email, recipient, force_search
+                        )
+                    ai_response = search_notice or await ask_ai(
+                        question, messages_for_ai, model, system,
+                        is_personal_ai=is_personal_ai, user_email=user_email,
+                        reasoning_effort=reasoning_effort, sent_at=sent_at, participant_names=participant_names, photos=photos,
+                        web_results=web_results, reply_quote=quote,
+                        on_text=None if web_results else preview,
                     )
-                ai_response = search_notice or await ask_ai(
-                    question, messages_for_ai, model, system,
-                    is_personal_ai=is_personal_ai, user_email=user_email,
-                    reasoning_effort=reasoning_effort, sent_at=sent_at, participant_names=participant_names, photos=photos,
-                    web_results=web_results, reply_quote=quote,
-                    on_text=None if web_results else preview,
-                )
             except ModelLimited as error:
                 ai_response = LIMIT_NOTICE
                 sources = web_results or error.results

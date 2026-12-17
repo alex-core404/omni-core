@@ -15,6 +15,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
+from app import controls
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image, ImageOps
 from pydantic import BaseModel
@@ -105,11 +106,16 @@ def daily_quota_exempt_ids():
     return STUDIO_QUOTA_EXEMPT_ACCOUNTS | {STUDIO_OWNER}
 
 
+def personal_limit(owner):
+    value = controls.policy(owner).get("images")
+    return value if value is not None else STUDIO_IMAGE_LIMITS.get(owner, int(os.getenv("STUDIO_USER_DAILY", "4")))
+
+
 def remaining_images(db, owner, day):
     exempt_ids = tuple(sorted(daily_quota_exempt_ids()))
     if owner in exempt_ids:
         return None
-    personal = STUDIO_IMAGE_LIMITS.get(owner, int(os.getenv("STUDIO_USER_DAILY", "4")))
+    personal = personal_limit(owner)
     shared = int(os.getenv("STUDIO_TOTAL_DAILY", "30"))
     placeholders = ", ".join("?" for _ in exempt_ids)
     total, used = db.execute(f"""SELECT COUNT(*), COUNT(CASE WHEN owner=? AND state!='failed' THEN 1 END)
@@ -187,6 +193,7 @@ def generate(owner, work, prompt, aspect, inputs, key, quality="low"):
             body = response.json()
         generation = body.get("id") or generation
         cost = (body.get("usage") or {}).get("cost")
+        controls.record(SUNBURST_MODEL, cost, owner)
         if response.is_error or body.get("error"):
             details = body.get("error") or body.get("detail") or body.get("message")
             code = details.get("code") if isinstance(details, dict) else None
@@ -240,6 +247,7 @@ def read_inputs(files):
 
 
 def reserve(db, owner, work, prompt, quality, aspect, parent, inputs, now, day, generator):
+    controls.allowed(owner, "studio")
     if owner not in daily_quota_exempt_ids():
         failures = db.execute("SELECT COUNT(*) FROM works WHERE day=? AND owner=? AND state='failed'",
                               (day, owner)).fetchone()[0]
@@ -575,6 +583,7 @@ def create_turn(tasks: BackgroundTasks, thread: UUID = Form(), request_id: UUID 
     owner, work, thread = owner_id(email), str(request_id), str(thread)
     # Older clients may still submit mai-flash. All new jobs use Sunburst.
     generator = "sunburst"
+    controls.allowed(owner, "studio")
     testing = owner in TESTERS
     parent = str(parent) if parent else None
     if len(files or []) + bool(parent) > 4 or (not prompt.strip() and not files and not retry):
@@ -651,6 +660,7 @@ def create_turn(tasks: BackgroundTasks, thread: UUID = Form(), request_id: UUID 
             else:
                 action, text = studio_plan(key, question, history, refs, parent, planner=planner,
                                        stats=stats, versions=versions, previews=previews)
+                controls.record(planner, stats.get("cost"), owner)
         except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError,AttributeError) as exc:
             raise plan_failure(exc, planner) from exc
         result = work if action == "image" else None

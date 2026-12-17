@@ -1,167 +1,100 @@
-# 🤖 Omni — Encrypted AI Messenger
+# Omni
 
-Real-time messenger with AI assistant and AES-256 message encryption.
+A self-hosted messenger with an AI assistant, document processing and an image studio. The web interface is in Russian and adapts to desktop and mobile screens.
 
+[Getting started](#local-development) · [File handling](FILES.md) · [Storage migration](STORAGE.md) · [Administration](ADMIN.md)
 
-## ✨ Features
+## What you can do
 
-- 💬 **Real-time chat** via WebSocket
-- 🔐 **AES-256-GCM** for messages, private attachments and Studio content
-- 🤖 **AI assistant** — personal Omni AI conversations and shared `@ai` replies
-- ✅ **Read receipts** (✓ / ✓✓)
-- ↩️ **Reply/quotes** like Telegram
-- 😂 **Reactions** on messages (6 emoji, long press)
-- 📎 **Photo upload** with lightbox viewer
-- 📝 **Markdown + syntax highlighting** (highlight.js)
-- 🟢 **Online status** indicators in real time
-- 🔔 **Unread counter** in browser tab
-- 👤 **Profile** with username setup
-- 📱 **Responsive design** for mobile
+| Area | Features |
+| --- | --- |
+| Messenger | One-to-one WebSocket conversations, replies, edits, reactions, read receipts, presence, photo albums and optional web push |
+| Omni AI | Personal chat, photo questions, Markdown, code highlighting and optional web search with source links |
+| Shared AI replies | Start a message with `@ai` to ask about the current conversation. Both participants see the reply. |
+| Documents | Read text, tables, saved web pages, PDFs, photos and Office files. Generate spreadsheets, reports, charts and PowerPoint decks. |
+| Omni Studio | Generate images, edit reference photos, revisit previous work and keep favorites in a private gallery |
+| Owner dashboard | Manage AI access, personal limits and text model selection. Review reported costs by user and model. |
 
-## 🛠 Tech Stack
+### Files and follow-up questions
 
-**Backend:** Python 3.10, FastAPI, SQLAlchemy, Alembic, PostgreSQL, Redis
+Attach a file in the personal AI chat. Sending it without a caption saves the attachment without requesting an AI response. Open **Ответить на файл** to ask a question later. Each follow-up processes the selected file again and can incur a new charge. Ordinary chat messages do not automatically include past file tasks.
 
-**Security:** AES-256-GCM, JWT
+- **Input** — JPEG, PNG, GIF, WebP, HEIC/HEIF, TXT, Markdown, CSV, HTML/HTM, PDF, DOCX, XLSX, PPTX and ZIP. HTML extraction reads static text and tables without running page scripts.
+- **Output** — XLSX, CSV, DOCX, PDF, PPTX, TXT and ZIP. Public presentations can use available CC0 or public-domain photos from Wikimedia Commons. Check photo matches, facts and citations before sharing.
+- **Limits** — up to 10 attachments and 100 MiB per upload, up to 50 files after extraction. See [file limits and examples](FILES.md) for additional processing limits.
 
-**AI:** RouterAI, GPT-6.1 Terra by default, optional Serper search
+### Models and context
 
-**Frontend:** Vanilla JS, HTML/CSS, marked.js, highlight.js
+Omni uses RouterAI. Set `AI_MODEL` for standard text conversations and `AI_FILE_MODEL` for file tasks and personal photos. Studio uses separate planning and image models. Model availability and pricing depend on the provider.
 
-**Infrastructure:** Ubuntu 22.04, systemd
+Personal chat history has an approximate 13,000-token input budget. When it overflows, Omni keeps roughly 5,000 recent tokens at a turn boundary. The current question, instructions, images and search results are additional. Shared requests use up to 20 messages by default. For example, `@ai 50` requests a wider window within the token budget.
 
-## 🚀 Getting Started
+With `SERPER_API_KEY`, public queries can use web search. Include “без интернета” to skip search. Search planning, page reads and model responses may be charged separately.
 
-**Requirements:** Python 3.10+, PostgreSQL, Redis
+## Privacy and data storage
+
+Omni encrypts message bodies, private attachments and Studio content on the server with AES-256-GCM. Separate keys are derived with HKDF. The server can decrypt data. Omni does **not** provide end-to-end encryption. Accounts, contact relationships, timestamps, reactions and usage metadata remain readable to the service.
+
+AI requests send relevant content to external providers. Search queries can include topics from the conversation. There is no automatic anonymization. Use test data when evaluating the service.
+
+PostgreSQL stores accounts and messages. Redis tracks transient state. Local files and SQLite databases under `instance/` and `uploads/` hold attachments, Studio data and administrative settings. Use persistent storage on a single host. Keep a separate protected copy of `OMNI_DATA_KEY`. Losing it makes encrypted data unreadable.
+
+## Local development
+
+Use Python 3.11 or 3.12 on Linux or macOS, PostgreSQL and Redis 6.2+. PDF export requires DejaVu Sans. The Compose file starts PostgreSQL and Redis only. Its development credentials are unsuitable for production.
 
 ```bash
 git clone https://github.com/alex-core404/omni-core.git
 cd omni-core
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+docker compose up -d db redis
 ```
 
-Create `.env` file:
+For a **new local database only**, create a private environment file once. Existing installations must keep their original encryption key and follow the [storage guide](STORAGE.md).
 
-```env
-DATABASE_URL=postgresql://omni_user:password@localhost/omni_db
-SECRET_KEY=your_secret_key
-ADMIN_KEY=your_admin_key
-ROUTERAI_API_KEY=your_routerai_key
-AI_MODEL=openai/gpt-6.1-terra
-AI_REASONING_EFFORT=medium
-AI_SHARED_EFFORT=medium
-SERPER_API_KEY=
-AI_SEARCH_READ_PAGES=1
+```bash
+(
+  set -eu
+  umask 077
+  set -C
+  cat > .env <<ENV
+DATABASE_URL=postgresql://omni_user:omni_password@localhost:5432/omni_db
+SECRET_KEY=$(openssl rand -hex 32)
+OMNI_DATA_KEY=$(openssl rand -base64 32)
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 ALGORITHM=HS256
+ROUTERAI_API_KEY=
+SERPER_API_KEY=
+ENV
+)
+python -m alembic upgrade head
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Generate a separate storage key once per new environment. For production, inject
-`OMNI_DATA_KEY` from a secret manager. For a fresh local installation only, run
-the following once after creating the ignored .env file.
+Open [Omni locally](http://127.0.0.1:8000/static/app.html). Add provider credentials to enable AI features. Web push requires `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. Restart the service after changing environment variables.
+
+## Testing and operations
 
 ```bash
-chmod 600 .env
-grep -q '^OMNI_DATA_KEY=' .env || printf '\nOMNI_DATA_KEY=%s\n' "$(openssl rand -base64 32)" >> .env
+python -m unittest discover -s tests -v
 ```
 
-Keep a recoverable copy of the key separate from database and media backups.
-Changing it without re-encrypting data makes existing history unreadable.
-Existing deployments must follow [the offline upgrade guide](STORAGE.md) first.
+The test suite uses isolated data and mocked model calls. The tokenizer may download its vocabulary on first use. Scripts for comparing live models can incur charges.
 
-Run migrations and start:
+Deployment helpers target a single Linux host with systemd. Store the SSH destination as a single `user@host` line in a local `.omni-host` file. Review paths, proxy settings and service names before deployment. See [administration and backups](ADMIN.md) for operational checks. Git contains source code only. Back up the database, private files and configuration separately.
 
-```bash
-alembic upgrade head
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+## Project layout
 
-## Omni AI
+| Path | Purpose |
+| --- | --- |
+| `app/routers/` | HTTP and WebSocket endpoints, authentication, Studio and administration |
+| `app/file_tasks/` | Document extraction, AI jobs, encrypted storage and export |
+| `app/static/` | Web client, profile, Studio, administration and service workers |
+| `app/crypto.py` | Encryption and key derivation |
+| `migrations/` | PostgreSQL schema migrations |
+| `scripts/` | Diagnostics, deployment, backup and migration tools |
+| `tests/` | Regression tests |
 
-Restart the backend after changing the environment. `AI_MODEL` selects the model
-for all requests. Personal and shared replies default to `medium`, including
-photos and answers with web sources. Search planning and evidence review use `low`. No second model is configured.
-
-- The requester sees a live text preview in the active conversation for
-  ordinary and photo replies. Web answers wait for citation validation.
-  Only the final response is stored and delivered to the conversation.
-- Personal history grows to about 13,000 tokens. On overflow Omni keeps up to
-  5,000 recent tokens at a turn boundary, allowing a longer last exchange.
-  Messages remain in SQL. Redis 6.2+ stores a per-user starting ID. Clearing
-  Redis rebuilds the window on the next request.
-- In a conversation between two people, start a message with `@ai` to include
-  up to 20 messages including the request. Use `@ai 50` for up to 50. The
-  maximum count is 500 and the prior history budget is about 13,000 tokens.
-  Both people see the reply. The personal AI conversation stays separate.
-- The history estimate uses cl100k_base. The current question, the system
-  prompt, photos and search data are extra. The output caps are 8,192
-  tokens for personal conversations and 4,096 for shared replies.
-- With `SERPER_API_KEY` configured, personal text messages and explicit shared
-  `@ai` calls can trigger automatic search. Ordinary shared messages and photo
-  requests do not start a search. Include “без интернета” to skip it for a turn.
-  Simple messages bypass planning. For other questions a separate low-effort
-  model call decides whether current information or sources are needed.
-  An empty or invalid plan sends nothing to Serper. Public queries may use the
-  topic of a quote or recent conversation. Common contact and secret patterns
-  are filtered, but the filter cannot identify all personal information.
-  Price comparisons and short replies specifying a month or duration can
-  prompt the planner to look up missing prices for both options. The planner
-  still has to produce safe public queries. Comparisons and evidence review
-  allow up to 1,536 output tokens and 18 seconds per planning call.
-- The first round uses up to five results and one page read for a single
-  lookup, or up to four searches, 16 results and four reads for multi-part
-  questions. For multi-part searches, price-related queries and empty results,
-  a separate model call checks the public queries and evidence for gaps.
-  At most one more round can run, with one new search for a single lookup or
-  up to two for multi-part questions. Each can read one additional page.
-  Page reads may use extra credits. Set `AI_SEARCH_READ_PAGES=0` to use only
-  snippets. If a page read fails, Omni can still use the search results.
-  New replies number cited sources in order of first mention.
-- On HTTP 429 the worker pauses calls to the shared model key for 15 seconds
-  by default (1–60 seconds for a numeric Retry-After). The SDK does not retry
-  automatically. A personal `?` or shared `@ai ?` immediately after a limit
-  or temporary unavailability notice can retry the same author's text question
-  within the current history window.
-- Check the server's `Omni AI` logs for model, latency, token usage,
-  `cached_tokens`, `cache_write_tokens` and provider-reported `cost`.
-  Missing values appear as `None`. Cache hits depend on the provider.
-  Search planning and review are logged separately. Serper charges are excluded.
-
-Run `python -m unittest discover -s tests -v` for the local AI checks.
-The first run may download the tiktoken vocabulary.
-
-## 📁 Project Structure
-omni-core/
-├── app/
-│   ├── main.py          # Entry point
-│   ├── database.py      # DB connection
-│   ├── crypto.py        # AES-256 encryption
-│   ├── models/          # SQLAlchemy models
-│   ├── routers/         # API endpoints
-│   ├── utils/           # Utilities
-│   └── static/          # Frontend (HTML/CSS/JS)
-├── migrations/          # Alembic migrations
-├── scripts/             # Helper scripts
-└── requirements.txt
-
-## 🗺 Roadmap
-
-- [x] JWT authentication
-- [x] WebSocket + Redis
-- [x] AES-256 encryption
-- [x] Photo upload + lightbox
-- [x] Read receipts
-- [x] Message reactions
-- [x] Reply/quotes
-- [x] AI integration
-- [ ] Docker Compose
-- [ ] CI/CD (GitHub Actions)
-- [ ] HTTPS + custom domain
-
-## 👨‍💻 Author
-
-**Aleksandr Sotnikov** — [GitHub](https://github.com/alex-core404)
-
-Deployment scripts read the SSH destination (user@host) from a local .omni-host file in the project root. Keep it outside version control.
+**Author** — [Aleksandr Sotnikov](https://github.com/alex-core404) · [License](LICENSE)

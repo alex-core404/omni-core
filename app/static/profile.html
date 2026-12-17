@@ -99,6 +99,7 @@
         <label for="username" style="display:block;margin:12px 0;color:#bdc3cf;font-size:14px">Имя пользователя · 4–20 символов<br>По нему тебя смогут найти друзья</label>
         <input id="username" aria-label="Имя пользователя" placeholder="Имя пользователя" />
         <button class="btn-save" onclick="saveUsername()">Сохранить</button>
+        <button hidden id="admin-btn" class="btn-back" onclick="location.href='/static/admin.html'">Управление Omni</button>
         <button id="push-btn" class="btn-note" onclick="togglePush()">Включить уведомления</button>
         <div class="msg" id="msg">Имя пользователя сохранено!</div>
         <div class="err" id="err"></div>
@@ -232,6 +233,9 @@
                 const account = await profileRequest("/auth/me");
                 document.getElementById("my-email").textContent = account.email;
                 field.value = account.username || "";
+                profileRequest("/admin/access").then(data => {
+                    document.getElementById("admin-btn").hidden = !data.allowed;
+                }).catch(()=>{});
                 if (pushAvailable() && Notification.permission === "granted") {
                     const registration = await navigator.serviceWorker.getRegistration("/static/push/sw.js");
                     if (registration && registration.scope === location.origin + "/static/push/") {

@@ -7,7 +7,7 @@ from alembic import context
 from app.models.user import User
 from app.models.message import Message
 from app.models.contact import Contact
-from app.database import Base
+from app.database import Base, DATABASE_URL
 from app.models.reaction import Reaction
 from app.models.push_subscription import PushSubscription
 
@@ -16,6 +16,7 @@ target_metadata = Base.metadata
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

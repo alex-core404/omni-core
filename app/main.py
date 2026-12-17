@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.routers import auth, chat, history, admin, contacts, upload, reactions, push, messages, studio, files
 from app.crypto import master_key, decrypt_message
+from app import controls
 from app.database import SessionLocal
 from app.models.message import Message
 
@@ -12,6 +13,7 @@ from app.models.message import Message
 @asynccontextmanager
 async def lifespan(app):
     master_key()
+    controls.initialize()
     with SessionLocal() as db:
         first = db.query(Message).order_by(Message.id).first()
         if first:

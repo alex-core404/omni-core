@@ -9,6 +9,7 @@ import time
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
+from app import controls
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
@@ -119,7 +120,8 @@ async def submit(request: Request, tasks: BackgroundTasks, email: str = Depends(
             active = [p for p in fs.folder(email).glob("job-*") if now-p.stat().st_mtime < 86400]
             if any(not progress(email,int(p.name[4:]))["finished"] for p in active):
                 raise HTTPException(409,"Дождитесь завершения предыдущего задания.")
-            if len(active) >= int(os.getenv("AI_FILE_JOBS_DAILY","20")):
+            limits = controls.allowed(controls.owner(email), "files")
+            if len(active) >= limits.get("jobs", int(os.getenv("AI_FILE_JOBS_DAILY","20"))):
                 raise HTTPException(429,"Достигнут лимит заданий за 24 часа.")
             files = []
             remaining = 100*fs.MB
@@ -185,7 +187,8 @@ async def run_job(email,mid,index):
             update("Открываю файлы")
             request, files = await asyncio.to_thread(load_files,email,mid,index)
             await manager.send_to([email],request)
-            return await engine.process(request["message"],files,update)
+            with controls.billing(email):
+                return await engine.process(request["message"],files,update)
 
     async def watch():
         task = asyncio.create_task(work())
